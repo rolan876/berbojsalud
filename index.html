@@ -298,6 +298,19 @@
             font-size: 16px;
         }
 
+        .error-message {
+            display: none;
+            background: #f8d7da;
+            color: #721c24;
+            border: 2px solid #f5c6cb;
+            border-radius: 8px;
+            padding: 15px;
+            margin-top: 20px;
+            font-size: 14px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+
         .reference-box {
             background: white;
             padding: 15px;
@@ -620,6 +633,8 @@
                         <p style="margin-top: 15px; color: #667eea;">Enviando solicitud y archivos...</p>
                     </div>
 
+                    <div class="error-message" id="errorMessage" role="alert"></div>
+
                     <div class="success-message" id="successMessage">
                         <h3>✅ ¡Solicitud Enviada con Éxito!</h3>
                         <p><strong>En breve recibirás un SMS</strong> con la confirmación de tu cita o los pasos a seguir.</p>
@@ -662,6 +677,53 @@
         // ARCHIVOS SELECCIONADOS
         let selectedFiles = [];
 
+        const TAMANO_MAXIMO_ARCHIVO = 5 * 1024 * 1024;
+
+        // MANEJO DE ERRORES
+        function obtenerElemento(id) {
+            const elemento = document.getElementById(id);
+            if (!elemento) {
+                throw new Error(`No se encontró el elemento "#${id}" en la página`);
+            }
+            return elemento;
+        }
+
+        function mostrarError(mensaje, detalle) {
+            const texto = detalle ? `${mensaje}\n\nDetalle técnico: ${detalle}` : mensaje;
+            const caja = document.getElementById('errorMessage');
+            if (!caja) {
+                alert(texto);
+                return;
+            }
+            caja.textContent = `⚠️ ${texto}`;
+            caja.style.display = 'block';
+            caja.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        function ocultarError() {
+            const caja = document.getElementById('errorMessage');
+            if (caja) {
+                caja.textContent = '';
+                caja.style.display = 'none';
+            }
+        }
+
+        function reportarError(contexto, error, mensajeUsuario) {
+            console.error(`[${contexto}]`, error);
+            const detalle = error instanceof Error ? error.message : String(error);
+            mostrarError(mensajeUsuario, detalle);
+        }
+
+        window.addEventListener('error', function(evento) {
+            reportarError('error-no-controlado', evento.error || new Error(evento.message),
+                'Ocurrió un error inesperado en la página. Si el problema persiste, comunícate por WhatsApp al 310-602-4188.');
+        });
+
+        window.addEventListener('unhandledrejection', function(evento) {
+            reportarError('promesa-rechazada', evento.reason,
+                'Ocurrió un error inesperado al procesar la solicitud. Si el problema persiste, comunícate por WhatsApp al 310-602-4188.');
+        });
+
         // VERIFICAR HORARIO
         function verificarHorario() {
             const ahora = new Date();
@@ -669,79 +731,105 @@
             const horaActual = ahora.getHours();
 
             const config = HORARIO[diaSemana];
+            if (!config) {
+                throw new Error(`No hay horario configurado para el día "${diaSemana}"`);
+            }
 
             if (!config.activo || horaActual < config.inicio || horaActual >= config.fin) {
-                document.getElementById('closedMessage').style.display = 'block';
-                document.getElementById('formContent').style.display = 'none';
+                obtenerElemento('closedMessage').style.display = 'block';
+                obtenerElemento('formContent').style.display = 'none';
                 return false;
             }
             return true;
         }
 
         // VERIFICAR AL CARGAR
-        if (!verificarHorario()) {
-            console.log('Fuera de horario');
+        try {
+            if (!verificarHorario()) {
+                console.info('Formulario oculto: fuera del horario de atención');
+            }
+        } catch (error) {
+            // Ante un fallo de configuración se deja el formulario disponible en lugar de bloquearlo en silencio.
+            reportarError('verificarHorario', error,
+                'No se pudo verificar el horario de atención, por lo que el formulario sigue disponible. Tu solicitud podría atenderse el siguiente día hábil.');
         }
 
         // SELECCIÓN VISUAL
-        document.getElementById('optionSabanalarga').addEventListener('click', function() {
-            this.classList.add('selected');
-            document.getElementById('optionBaranoa').classList.remove('selected');
-        });
+        function configurarSeleccionExclusiva(idSeleccionado, idOtro) {
+            const elemento = obtenerElemento(idSeleccionado);
+            const otro = obtenerElemento(idOtro);
+            elemento.addEventListener('click', function() {
+                elemento.classList.add('selected');
+                otro.classList.remove('selected');
+            });
+        }
 
-        document.getElementById('optionBaranoa').addEventListener('click', function() {
-            this.classList.add('selected');
-            document.getElementById('optionSabanalarga').classList.remove('selected');
-        });
+        function configurarFormulario() {
+            configurarSeleccionExclusiva('optionSabanalarga', 'optionBaranoa');
+            configurarSeleccionExclusiva('optionBaranoa', 'optionSabanalarga');
+            configurarSeleccionExclusiva('optionManana', 'optionTarde');
+            configurarSeleccionExclusiva('optionTarde', 'optionManana');
 
-        document.getElementById('optionManana').addEventListener('click', function() {
-            this.classList.add('selected');
-            document.getElementById('optionTarde').classList.remove('selected');
-        });
+            // MOSTRAR/OCULTAR ARCHIVOS SEGÚN ESPECIALIDAD
+            const selectEspecialidad = obtenerElemento('especialidad');
+            selectEspecialidad.addEventListener('change', function() {
+                const especialidad = this.value.replace(' (requiere autorización)', '');
+                const fileGroup = obtenerElemento('fileUploadGroup');
 
-        document.getElementById('optionTarde').addEventListener('click', function() {
-            this.classList.add('selected');
-            document.getElementById('optionManana').classList.remove('selected');
-        });
-
-        // MOSTRAR/OCULTAR ARCHIVOS SEGÚN ESPECIALIDAD
-        document.getElementById('especialidad').addEventListener('change', function() {
-            const especialidad = this.value.replace(' (requiere autorización)', '');
-            const fileGroup = document.getElementById('fileUploadGroup');
-            
-            if (REQUIERE_AUTORIZACION.includes(especialidad)) {
-                fileGroup.classList.remove('hidden');
-                document.getElementById('fileInput').required = true;
-            } else {
-                fileGroup.classList.add('hidden');
-                document.getElementById('fileInput').required = false;
-                selectedFiles = [];
-                document.getElementById('fileList').innerHTML = '';
-            }
-        });
-
-        // MANEJO DE ARCHIVOS
-        document.getElementById('fileUploadArea').addEventListener('click', function() {
-            document.getElementById('fileInput').click();
-        });
-
-        document.getElementById('fileInput').addEventListener('change', function(e) {
-            const files = Array.from(e.target.files);
-            
-            files.forEach(file => {
-                if (file.size > 5 * 1024 * 1024) {
-                    alert(`El archivo ${file.name} supera los 5MB`);
-                    return;
-                }
-                
-                if (!selectedFiles.find(f => f.name === file.name)) {
-                    selectedFiles.push(file);
+                if (REQUIERE_AUTORIZACION.includes(especialidad)) {
+                    fileGroup.classList.remove('hidden');
+                    obtenerElemento('fileInput').required = true;
+                } else {
+                    fileGroup.classList.add('hidden');
+                    obtenerElemento('fileInput').required = false;
+                    selectedFiles = [];
+                    obtenerElemento('fileList').innerHTML = '';
                 }
             });
 
-            mostrarArchivos();
-            this.value = '';
-        });
+            // MANEJO DE ARCHIVOS
+            const fileInput = obtenerElemento('fileInput');
+            obtenerElemento('fileUploadArea').addEventListener('click', function() {
+                fileInput.click();
+            });
+
+            fileInput.addEventListener('change', function() {
+                const archivos = Array.from(this.files || []);
+                const rechazados = [];
+
+                archivos.forEach(file => {
+                    if (file.size > TAMANO_MAXIMO_ARCHIVO) {
+                        rechazados.push(`${file.name}: supera los 5MB`);
+                        return;
+                    }
+                    if (selectedFiles.some(f => f.name === file.name)) {
+                        rechazados.push(`${file.name}: ya estaba adjunto`);
+                        return;
+                    }
+                    selectedFiles.push(file);
+                });
+
+                mostrarArchivos();
+                this.value = '';
+
+                if (rechazados.length > 0) {
+                    mostrarError(`No se adjuntaron ${rechazados.length} archivo(s):\n- ${rechazados.join('\n- ')}`);
+                } else {
+                    ocultarError();
+                }
+            });
+
+            // VALIDACIONES
+            obtenerElemento('whatsapp').addEventListener('input', function() {
+                this.value = this.value.replace(/[^0-9]/g, '');
+            });
+
+            obtenerElemento('numeroIdentificacion').addEventListener('input', function() {
+                this.value = this.value.replace(/[^0-9A-Za-z]/g, '');
+            });
+
+            obtenerElemento('appointmentForm').addEventListener('submit', enviarSolicitud);
+        }
 
         function mostrarArchivos() {
             const fileList = document.getElementById('fileList');
@@ -762,100 +850,124 @@
         }
 
         function eliminarArchivo(index) {
+            if (!Number.isInteger(index) || index < 0 || index >= selectedFiles.length) {
+                reportarError('eliminarArchivo', new Error(`Índice de archivo inválido: ${index}`),
+                    'No se pudo eliminar el archivo seleccionado. Recarga la página e inténtalo de nuevo.');
+                return;
+            }
             selectedFiles.splice(index, 1);
             mostrarArchivos();
         }
 
-        // VALIDACIONES
-        document.getElementById('whatsapp').addEventListener('input', function(e) {
-            this.value = this.value.replace(/[^0-9]/g, '');
-        });
+        // ENVÍO AL SERVIDOR
+        async function enviarFormData(url, formData) {
+            let response;
+            try {
+                response = await fetch(url, { method: 'POST', body: formData });
+            } catch (errorRed) {
+                throw new Error(`No se pudo conectar con el servidor (${errorRed.message})`);
+            }
 
-        document.getElementById('numeroIdentificacion').addEventListener('input', function(e) {
-            this.value = this.value.replace(/[^0-9A-Za-z]/g, '');
-        });
+            if (!response.ok) {
+                throw new Error(`El servidor respondió con el estado ${response.status} ${response.statusText}`);
+            }
+
+            const cuerpo = await response.text();
+            let resultado;
+            try {
+                resultado = JSON.parse(cuerpo);
+            } catch (errorParseo) {
+                throw new Error(`El servidor devolvió una respuesta que no es JSON: ${cuerpo.slice(0, 200)}`);
+            }
+
+            if (!resultado || resultado.success !== true) {
+                throw new Error(resultado && resultado.error
+                    ? resultado.error
+                    : 'El servidor no confirmó el registro de la solicitud');
+            }
+
+            return resultado;
+        }
 
         // ENVÍO DEL FORMULARIO
-        document.getElementById('appointmentForm').addEventListener('submit', async function(e) {
+        async function enviarSolicitud(e) {
             e.preventDefault();
+            ocultarError();
 
-            if (!document.getElementById('privacyAccept').checked) {
-                alert('Debe aceptar el aviso de privacidad.');
-                return;
-            }
-
-            const sedeSeleccionada = document.querySelector('input[name="sede"]:checked');
-            const horarioSeleccionado = document.querySelector('input[name="horario"]:checked');
-            const especialidad = document.getElementById('especialidad').value.replace(' (requiere autorización)', '');
-
-            // Validar sede
-            if (!sedeSeleccionada) {
-                alert('Selecciona una sede');
-                return;
-            }
-
-            // Validar archivos si la especialidad lo requiere
-            if (REQUIERE_AUTORIZACION.includes(especialidad) && selectedFiles.length === 0) {
-                alert('Esta especialidad requiere adjuntar autorización médica');
-                return;
-            }
-
-            // Mostrar loading
-            const submitBtn = document.getElementById('submitBtn');
-            submitBtn.disabled = true;
-            document.getElementById('loading').style.display = 'block';
-            submitBtn.style.display = 'none';
-
-            // Preparar FormData con archivos
-            const formData = new FormData();
-            formData.append('sede', sedeSeleccionada.value);
-            formData.append('municipio', document.getElementById('municipio').value);
-            formData.append('nombreCompleto', document.getElementById('nombreCompleto').value);
-            formData.append('tipoIdentificacion', document.getElementById('tipoIdentificacion').value);
-            formData.append('numeroIdentificacion', document.getElementById('numeroIdentificacion').value);
-            formData.append('whatsapp', document.getElementById('whatsapp').value);
-            formData.append('motivoSolicitud', document.getElementById('motivoSolicitud').value);
-            formData.append('especialidad', especialidad);
-            formData.append('horarioPreferido', horarioSeleccionado ? horarioSeleccionado.value : '');
-            formData.append('observaciones', document.getElementById('observaciones').value || 'Sin observaciones');
-
-            // Agregar archivos
-            selectedFiles.forEach((file, index) => {
-                formData.append('file' + index, file);
-            });
-            formData.append('totalFiles', selectedFiles.length);
-
-            const url = sedeSeleccionada.value === 'Sabanalarga' ? URL_SABANALARGA : URL_BARANOA;
-            
-            console.log('Enviando a:', url);
-            console.log('Total de archivos:', selectedFiles.length);
+            const submitBtn = obtenerElemento('submitBtn');
+            const loading = obtenerElemento('loading');
 
             try {
-                const response = await fetch(url, {
-                    method: 'POST',
-                    body: formData
-                });
-
-                const result = await response.json();
-                
-                if (result.success) {
-                    const referenceNum = 'BS-' + sedeSeleccionada.value.substring(0,3).toUpperCase() + '-' + Date.now().toString().slice(-6);
-                    
-                    document.getElementById('loading').style.display = 'none';
-                    document.getElementById('successMessage').style.display = 'block';
-                    document.getElementById('referenceNumber').textContent = referenceNum;
-                    document.getElementById('appointmentForm').style.display = 'none';
-                } else {
-                    throw new Error(result.error || 'Error desconocido');
+                if (!obtenerElemento('privacyAccept').checked) {
+                    mostrarError('Debe aceptar el aviso de privacidad.');
+                    return;
                 }
+
+                const sedeSeleccionada = document.querySelector('input[name="sede"]:checked');
+                const horarioSeleccionado = document.querySelector('input[name="horario"]:checked');
+                const especialidad = obtenerElemento('especialidad').value.replace(' (requiere autorización)', '');
+
+                if (!sedeSeleccionada) {
+                    mostrarError('Selecciona una sede.');
+                    return;
+                }
+
+                if (!horarioSeleccionado) {
+                    mostrarError('Selecciona el horario que más te acomoda.');
+                    return;
+                }
+
+                if (REQUIERE_AUTORIZACION.includes(especialidad) && selectedFiles.length === 0) {
+                    mostrarError('Esta especialidad requiere adjuntar autorización médica.');
+                    return;
+                }
+
+                submitBtn.disabled = true;
+                loading.style.display = 'block';
+                submitBtn.style.display = 'none';
+
+                const formData = new FormData();
+                formData.append('sede', sedeSeleccionada.value);
+                formData.append('municipio', obtenerElemento('municipio').value);
+                formData.append('nombreCompleto', obtenerElemento('nombreCompleto').value);
+                formData.append('tipoIdentificacion', obtenerElemento('tipoIdentificacion').value);
+                formData.append('numeroIdentificacion', obtenerElemento('numeroIdentificacion').value);
+                formData.append('whatsapp', obtenerElemento('whatsapp').value);
+                formData.append('motivoSolicitud', obtenerElemento('motivoSolicitud').value);
+                formData.append('especialidad', especialidad);
+                formData.append('horarioPreferido', horarioSeleccionado.value);
+                formData.append('observaciones', obtenerElemento('observaciones').value || 'Sin observaciones');
+
+                selectedFiles.forEach((file, index) => {
+                    formData.append('file' + index, file);
+                });
+                formData.append('totalFiles', selectedFiles.length);
+
+                const url = sedeSeleccionada.value === 'Sabanalarga' ? URL_SABANALARGA : URL_BARANOA;
+
+                await enviarFormData(url, formData);
+
+                const referenceNum = 'BS-' + sedeSeleccionada.value.substring(0, 3).toUpperCase() + '-' + Date.now().toString().slice(-6);
+
+                loading.style.display = 'none';
+                obtenerElemento('successMessage').style.display = 'block';
+                obtenerElemento('referenceNumber').textContent = referenceNum;
+                obtenerElemento('appointmentForm').style.display = 'none';
             } catch (error) {
-                console.error('Error:', error);
-                alert('Error al enviar. Por favor intente nuevamente.');
+                reportarError('enviarSolicitud', error,
+                    'No se pudo enviar la solicitud. Inténtalo de nuevo o comunícate por WhatsApp al 310-602-4188.');
                 submitBtn.disabled = false;
-                document.getElementById('loading').style.display = 'none';
+                loading.style.display = 'none';
                 submitBtn.style.display = 'block';
             }
-        });
+        }
+
+        try {
+            configurarFormulario();
+        } catch (error) {
+            reportarError('configurarFormulario', error,
+                'La página no se cargó correctamente. Recárgala o comunícate por WhatsApp al 310-602-4188 para solicitar tu cita.');
+        }
     </script>
 </body>
 </html>
