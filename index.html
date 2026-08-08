@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src https://script.google.com https://script.googleusercontent.com; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>Solicitud de Citas - Berboj Salud IPS</title>
     <style>
         * {
@@ -521,7 +523,7 @@
                     <!-- NOMBRE -->
                     <div class="form-group">
                         <label>Nombre completo del paciente <span class="required">*</span></label>
-                        <input type="text" id="nombreCompleto" required placeholder="Ej: Juan Carlos Pérez García">
+                        <input type="text" id="nombreCompleto" required maxlength="100" placeholder="Ej: Juan Carlos Pérez García">
                     </div>
 
                     <!-- IDENTIFICACIÓN -->
@@ -540,20 +542,20 @@
                         </div>
                         <div class="form-group">
                             <label>Número de identificación <span class="required">*</span></label>
-                            <input type="text" id="numeroIdentificacion" required placeholder="Ej: 1234567890">
+                            <input type="text" id="numeroIdentificacion" required maxlength="20" pattern="[0-9A-Za-z]{4,20}" placeholder="Ej: 1234567890">
                         </div>
                     </div>
 
                     <!-- WHATSAPP -->
                     <div class="form-group">
                         <label>Número de WhatsApp <span class="required">*</span></label>
-                        <input type="tel" id="whatsapp" required placeholder="Ej: 3001234567">
+                        <input type="tel" id="whatsapp" required maxlength="15" pattern="[0-9]{7,15}" placeholder="Ej: 3001234567">
                     </div>
 
                     <!-- MOTIVO -->
                     <div class="form-group">
                         <label>¿Motivo de la solicitud? <span class="required">*</span></label>
-                        <textarea id="motivoSolicitud" required placeholder="Describe brevemente..."></textarea>
+                        <textarea id="motivoSolicitud" required maxlength="1000" placeholder="Describe brevemente..."></textarea>
                     </div>
 
                     <!-- ESPECIALIDAD -->
@@ -610,7 +612,7 @@
                     <!-- OBSERVACIONES -->
                     <div class="form-group">
                         <label>¿Algo más que quieras agregar?</label>
-                        <textarea id="observaciones" placeholder="Información adicional..."></textarea>
+                        <textarea id="observaciones" maxlength="1000" placeholder="Información adicional..."></textarea>
                     </div>
 
                     <button type="submit" class="btn-submit" id="submitBtn">📅 Solicitar Cita</button>
@@ -661,6 +663,22 @@
 
         // ARCHIVOS SELECCIONADOS
         let selectedFiles = [];
+
+        // RESTRICCIONES DE ARCHIVOS
+        const MAX_FILE_SIZE = 5 * 1024 * 1024;
+        const MAX_FILES = 5;
+        const TIPOS_PERMITIDOS = {
+            'application/pdf': ['pdf'],
+            'image/jpeg': ['jpg', 'jpeg'],
+            'image/png': ['png']
+        };
+
+        function archivoPermitido(file) {
+            const extensiones = TIPOS_PERMITIDOS[file.type];
+            if (!extensiones) return false;
+            const extension = file.name.split('.').pop().toLowerCase();
+            return extensiones.includes(extension);
+        }
 
         // VERIFICAR HORARIO
         function verificarHorario() {
@@ -729,11 +747,21 @@
             const files = Array.from(e.target.files);
             
             files.forEach(file => {
-                if (file.size > 5 * 1024 * 1024) {
-                    alert(`El archivo ${file.name} supera los 5MB`);
+                if (file.size > MAX_FILE_SIZE) {
+                    alert('El archivo supera los 5MB y no fue agregado.');
                     return;
                 }
-                
+
+                if (!archivoPermitido(file)) {
+                    alert('Solo se permiten archivos PDF, JPG o PNG.');
+                    return;
+                }
+
+                if (selectedFiles.length >= MAX_FILES) {
+                    alert('Puedes adjuntar como máximo ' + MAX_FILES + ' archivos.');
+                    return;
+                }
+
                 if (!selectedFiles.find(f => f.name === file.name)) {
                     selectedFiles.push(file);
                 }
@@ -750,13 +778,25 @@
             selectedFiles.forEach((file, index) => {
                 const fileItem = document.createElement('div');
                 fileItem.className = 'file-item';
-                fileItem.innerHTML = `
-                    <div>
-                        <div class="file-item-name">📄 ${file.name}</div>
-                        <div class="file-item-size">${(file.size / 1024).toFixed(2)} KB</div>
-                    </div>
-                    <button type="button" class="file-item-remove" onclick="eliminarArchivo(${index})">Eliminar</button>
-                `;
+
+                const details = document.createElement('div');
+                const name = document.createElement('div');
+                name.className = 'file-item-name';
+                name.textContent = '📄 ' + file.name;
+                const size = document.createElement('div');
+                size.className = 'file-item-size';
+                size.textContent = (file.size / 1024).toFixed(2) + ' KB';
+                details.appendChild(name);
+                details.appendChild(size);
+
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'file-item-remove';
+                removeBtn.textContent = 'Eliminar';
+                removeBtn.addEventListener('click', () => eliminarArchivo(index));
+
+                fileItem.appendChild(details);
+                fileItem.appendChild(removeBtn);
                 fileList.appendChild(fileItem);
             });
         }
@@ -784,6 +824,11 @@
                 return;
             }
 
+            if (!verificarHorario()) {
+                alert('El sistema está fuera de horario de atención.');
+                return;
+            }
+
             const sedeSeleccionada = document.querySelector('input[name="sede"]:checked');
             const horarioSeleccionado = document.querySelector('input[name="horario"]:checked');
             const especialidad = document.getElementById('especialidad').value.replace(' (requiere autorización)', '');
@@ -800,6 +845,30 @@
                 return;
             }
 
+            if (selectedFiles.some(file => !archivoPermitido(file) || file.size > MAX_FILE_SIZE)) {
+                alert('Uno de los archivos adjuntos no es válido. Revisa el formato y el tamaño.');
+                return;
+            }
+
+            const nombreCompleto = document.getElementById('nombreCompleto').value.trim();
+            const numeroIdentificacion = document.getElementById('numeroIdentificacion').value.trim();
+            const whatsapp = document.getElementById('whatsapp').value.trim();
+
+            if (nombreCompleto.length < 3 || nombreCompleto.length > 100) {
+                alert('Ingresa el nombre completo del paciente.');
+                return;
+            }
+
+            if (!/^[0-9A-Za-z]{4,20}$/.test(numeroIdentificacion)) {
+                alert('El número de identificación no es válido.');
+                return;
+            }
+
+            if (!/^[0-9]{7,15}$/.test(whatsapp)) {
+                alert('El número de WhatsApp no es válido.');
+                return;
+            }
+
             // Mostrar loading
             const submitBtn = document.getElementById('submitBtn');
             submitBtn.disabled = true;
@@ -810,14 +879,14 @@
             const formData = new FormData();
             formData.append('sede', sedeSeleccionada.value);
             formData.append('municipio', document.getElementById('municipio').value);
-            formData.append('nombreCompleto', document.getElementById('nombreCompleto').value);
+            formData.append('nombreCompleto', nombreCompleto);
             formData.append('tipoIdentificacion', document.getElementById('tipoIdentificacion').value);
-            formData.append('numeroIdentificacion', document.getElementById('numeroIdentificacion').value);
-            formData.append('whatsapp', document.getElementById('whatsapp').value);
-            formData.append('motivoSolicitud', document.getElementById('motivoSolicitud').value);
+            formData.append('numeroIdentificacion', numeroIdentificacion);
+            formData.append('whatsapp', whatsapp);
+            formData.append('motivoSolicitud', document.getElementById('motivoSolicitud').value.trim().slice(0, 1000));
             formData.append('especialidad', especialidad);
             formData.append('horarioPreferido', horarioSeleccionado ? horarioSeleccionado.value : '');
-            formData.append('observaciones', document.getElementById('observaciones').value || 'Sin observaciones');
+            formData.append('observaciones', document.getElementById('observaciones').value.trim().slice(0, 1000) || 'Sin observaciones');
 
             // Agregar archivos
             selectedFiles.forEach((file, index) => {
@@ -826,9 +895,6 @@
             formData.append('totalFiles', selectedFiles.length);
 
             const url = sedeSeleccionada.value === 'Sabanalarga' ? URL_SABANALARGA : URL_BARANOA;
-            
-            console.log('Enviando a:', url);
-            console.log('Total de archivos:', selectedFiles.length);
 
             try {
                 const response = await fetch(url, {
@@ -849,7 +915,6 @@
                     throw new Error(result.error || 'Error desconocido');
                 }
             } catch (error) {
-                console.error('Error:', error);
                 alert('Error al enviar. Por favor intente nuevamente.');
                 submitBtn.disabled = false;
                 document.getElementById('loading').style.display = 'none';
